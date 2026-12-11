@@ -11,36 +11,40 @@ import (
 )
 
 type Mode string
+
 const (
-	ModeBlackBox Mode = "authorized_black_box"
-	ModeStructured Mode = "structured_cases"
+	ModeBlackBox     Mode = "authorized_black_box"
+	ModeStructured   Mode = "structured_cases"
 	ModeRequirements Mode = "requirements_knowledge"
 )
 
 type Environment string
+
 const (
-	EnvironmentLab Environment = "lab"
+	EnvironmentLab        Environment = "lab"
 	EnvironmentProduction Environment = "production"
-	EnvironmentUnknown Environment = "unknown"
-	EnvironmentShared Environment = "shared"
+	EnvironmentUnknown    Environment = "unknown"
+	EnvironmentShared     Environment = "shared"
 )
 
 type Risk string
+
 const (
-	RiskLow Risk = "low"
-	RiskMedium Risk = "medium"
-	RiskHigh Risk = "high"
+	RiskLow      Risk = "low"
+	RiskMedium   Risk = "medium"
+	RiskHigh     Risk = "high"
 	RiskCritical Risk = "critical"
 )
 
 type CapabilityID string
+
 const (
-	CapabilityAPKReverse CapabilityID = "apk_reverse"
-	CapabilityFirmware CapabilityID = "firmware_reverse"
-	CapabilityPrivilege CapabilityID = "privilege_escalation"
-	CapabilityFlash CapabilityID = "firmware_flash"
-	CapabilityBootloader CapabilityID = "bootloader_unlock"
-	CapabilityFactoryReset CapabilityID = "factory_reset"
+	CapabilityAPKReverse        CapabilityID = "apk_reverse"
+	CapabilityFirmware          CapabilityID = "firmware_reverse"
+	CapabilityPrivilege         CapabilityID = "privilege_escalation"
+	CapabilityFlash             CapabilityID = "firmware_flash"
+	CapabilityBootloader        CapabilityID = "bootloader_unlock"
+	CapabilityFactoryReset      CapabilityID = "factory_reset"
 	CapabilityAutonomousExplore CapabilityID = "autonomous_exploration"
 )
 
@@ -55,7 +59,7 @@ type Capability struct {
 	Reversible, Enabled bool
 }
 type AuthorizationScope struct {
-	TargetID string
+	TargetID      string
 	CapabilityIDs []CapabilityID
 }
 type AuditReference struct {
@@ -63,11 +67,11 @@ type AuditReference struct {
 }
 type AuditEvent struct {
 	EventID, TaskID, TargetID, Subject string
-	CapabilityID CapabilityID
-	StartsAt, ExpiresAt time.Time
-	Immutable bool
-	IntegrityProof string
-	ProofAlgorithm string
+	CapabilityID                       CapabilityID
+	StartsAt, ExpiresAt                time.Time
+	Immutable                          bool
+	IntegrityProof                     string
+	ProofAlgorithm                     string
 }
 type AuditVerifier interface {
 	Verify(AuditReference) (AuditEvent, error)
@@ -77,18 +81,18 @@ type AuditReplayRegistry interface {
 	Consume(AuditEvent) error
 }
 type CapabilityAuthorization struct {
-	CapabilityID CapabilityID
-	Subject string
-	Scope AuthorizationScope
-	TaskID, TargetID string
-	ExpiresAt time.Time
-	Audit AuditReference
+	CapabilityID                                         CapabilityID
+	Subject                                              string
+	Scope                                                AuthorizationScope
+	TaskID, TargetID                                     string
+	ExpiresAt                                            time.Time
+	Audit                                                AuditReference
 	DestructiveApproval, SecondConfirmation, BackupCheck bool
-	StopConditions                                               []string
-	RecoveryPlan                                                 string
-	RateBudget                                                   int
-	ExplicitTaskGrant                                            bool
-	OperationPolicy                                              string
+	StopConditions                                       []string
+	RecoveryPlan                                         string
+	RateBudget                                           int
+	ExplicitTaskGrant                                    bool
+	OperationPolicy                                      string
 }
 type LabProfile struct {
 	ID             string
@@ -127,7 +131,9 @@ func validateProfile(p LabProfile, verifier AuditVerifier, replay AuditReplayReg
 			return errors.New("duplicate capability")
 		}
 		capabilities[capability.ID] = capability
-		if capability.Enabled { enabledCount++ }
+		if capability.Enabled {
+			enabledCount++
+		}
 	}
 	if len(capabilities) == 0 || enabledCount == 0 || len(p.Authorizations) == 0 {
 		return errors.New("profile requires at least one enabled capability and authorization")
@@ -248,16 +254,27 @@ func targetInScope(targets []Target, id string) bool {
 	return false
 }
 
-type DeviceRef struct { ID string }
-type DeviceAdapter interface { Connect(DeviceRef) (DeviceSession, error) }
-type DeviceSession interface { Close() error }
+type DeviceRef struct{ ID string }
+type DeviceAdapter interface {
+	Connect(DeviceRef) (DeviceSession, error)
+}
+type DeviceSession interface{ Close() error }
 type StubDeviceAdapter struct{}
-func (StubDeviceAdapter) Connect(DeviceRef) (DeviceSession, error) { return nil, ErrExecutionUnavailable }
 
-type EvidenceSink interface { Append(Evidence) error }
-type Evidence struct { RunID, Kind, Hash, Source string; Metadata map[string]string }
-type ReportSink interface { Publish(Report) error }
-type Report struct { RunID, Status string; FindingIDs []string }
+func (StubDeviceAdapter) Connect(DeviceRef) (DeviceSession, error) {
+	return nil, ErrExecutionUnavailable
+}
+
+type EvidenceSink interface{ Append(Evidence) error }
+type Evidence struct {
+	RunID, Kind, Hash, Source string
+	Metadata                  map[string]string
+}
+type ReportSink interface{ Publish(Report) error }
+type Report struct {
+	RunID, Status string
+	FindingIDs    []string
+}
 type KnowledgeRef struct {
 	ID, Version, SourceURI, Hash string
 	ReadAuthorized               bool
