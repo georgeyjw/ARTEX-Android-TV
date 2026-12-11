@@ -95,7 +95,12 @@ func TestInvalidIntegrityProofFailsClosed(t *testing.T) {
 	profile.Capabilities = []Capability{{ID: CapabilityAPKReverse, Risk: RiskMedium, Reversible: true, Enabled: true}}
 	expires := futureExpiry()
 	profile.Authorizations = []CapabilityAuthorization{{CapabilityID: CapabilityAPKReverse, Subject: "alice", Scope: AuthorizationScope{TargetID: "tv-01", CapabilityIDs: []CapabilityID{CapabilityAPKReverse}}, ExpiresAt: expires, TaskID: "task-1", TargetID: "tv-01", Audit: AuditReference{EventID: "audit-apk"}}}
-	if err := validateProfile(profile, invalidProofVerifier{}, testReplayRegistry{}); err == nil { t.Fatal("invalid integrity proof must be rejected") }
+	verifier := &invalidProofVerifier{algorithm: "sha256-signature"}
+	if err := validateProfile(profile, verifier, testReplayRegistry{}); err == nil { t.Fatal("invalid integrity proof must be rejected") }
+	if verifier.verifyIntegrityCalls != 1 { t.Fatalf("expected VerifyIntegrity call, got %d", verifier.verifyIntegrityCalls) }
+	verifier = &invalidProofVerifier{algorithm: "sha256-hash"}
+	if err := validateProfile(profile, verifier, testReplayRegistry{}); err == nil { t.Fatal("invalid hash proof must be rejected") }
+	if verifier.verifyIntegrityCalls != 1 { t.Fatalf("expected VerifyIntegrity call for hash proof, got %d", verifier.verifyIntegrityCalls) }
 }
 
 func TestTimeWindowAndUTCFailClosed(t *testing.T) {
@@ -197,11 +202,11 @@ func (r *memoryReplayRegistry) Consume(event AuditEvent) error {
 	r.events[event.EventID] = event
 	return nil
 }
-type invalidProofVerifier struct{}
-func (invalidProofVerifier) Verify(ref AuditReference) (AuditEvent, error) {
-	return AuditEvent{EventID: ref.EventID, TaskID: "task-1", TargetID: "tv-01", Subject: "alice", CapabilityID: CapabilityAPKReverse, StartsAt: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), ExpiresAt: futureExpiry(), Immutable: true, IntegrityProof: "forged", ProofAlgorithm: "unknown"}, nil
+type invalidProofVerifier struct { algorithm string; verifyIntegrityCalls int }
+func (v *invalidProofVerifier) Verify(ref AuditReference) (AuditEvent, error) {
+	return AuditEvent{EventID: ref.EventID, TaskID: "task-1", TargetID: "tv-01", Subject: "alice", CapabilityID: CapabilityAPKReverse, StartsAt: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), ExpiresAt: futureExpiry(), Immutable: true, IntegrityProof: "sha256:forged", ProofAlgorithm: v.algorithm}, nil
 }
-func (invalidProofVerifier) VerifyIntegrity(AuditEvent) error { return errors.New("signature mismatch") }
+func (v *invalidProofVerifier) VerifyIntegrity(AuditEvent) error { v.verifyIntegrityCalls++; return errors.New("signature mismatch") }
 type futureTimeVerifier struct{}
 func (futureTimeVerifier) Verify(AuditReference) (AuditEvent, error) { return AuditEvent{EventID: "audit-apk", TaskID: "task-1", TargetID: "tv-01", Subject: "alice", CapabilityID: CapabilityAPKReverse, StartsAt: time.Now().UTC().Add(time.Hour), ExpiresAt: futureExpiry(), Immutable: true, IntegrityProof: "sha256:proof", ProofAlgorithm: "sha256-signature"}, nil }
 func (futureTimeVerifier) VerifyIntegrity(AuditEvent) error { return nil }

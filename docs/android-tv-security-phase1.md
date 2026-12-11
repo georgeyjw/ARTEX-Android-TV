@@ -30,7 +30,7 @@ APK/固件逆向、提权、刷机、解锁 bootloader、恢复出厂和自动�
 
 - `LabProfile`、`Target`、`Capability`、`CapabilityAuthorization`、`AuthorizationScope`、`AuditReference`、`AuditEvent`、`AuditVerifier`、`AuditReplayRegistry`：登记、allow-list、lab 标签，以及逐能力/任务/目标的结构化授权和受信不可变审批事件校验。verifier/replay registry 由平台侧可信构造器接入，不能由任务输入任意注入；调用方只能提供 EventID（以及未来协议规定的签名材料），不能提供验证结论。阶段一的公开 `ValidateProfile` 在没有平台侧上下文时 fail closed，空能力或空授权也拒绝；内部验证路径只接受平台装配的 verifier/registry。verifier 必须从受信存储或签名验证边界解析事件，由密码学校验接口验证签名/哈希证明，不能只检查字符串非空或算法枚举，并核对任务、目标、能力、主体、UTC 起止时间。
 
-`AuditReplayRegistry` 目前只是平台装配契约和内存测试 double，不代表已有跨运行持久化实现。生产接入必须提供可信、持久化、跨任务/跨运行的 EventID 消费记录；同一事件第二次消费或上下文冲突必须拒绝。在该实现接入前，任何真实执行器都不得启用。
+`AuditVerifier` 与 `AuditReplayRegistry` 目前都只是平台装配契约和测试 double：尚未实现生产密码学签名/哈希 verifier，也未实现跨运行持久 replay registry。测试使用可观察 verifier 证明受支持的 `sha256-signature` 与 `sha256-hash` 伪造 proof 会进入 `VerifyIntegrity` 后被拒绝，但这不等于生产密码学验证已完成。生产接入必须提供受信密钥/证明来源、密码学校验和可信持久 EventID 消费记录；在两项依赖实现并验证前，任何真实执行器都不得启用。
 - `DeviceAdapter`：设备/ADB 适配抽象；阶段一仅提供返回 `ErrExecutionUnavailable` 的 stub，不连接设备。
 - `EvidenceSink`、`ReportSink`：证据与报告写入契约；证据必须带运行 ID、来源和完整性哈希字段。
 - `KnowledgeRef`：知识条目的 ID、版本、来源 URI、内容哈希和读取授权，确保可复核引用。知识内容始终视为不可信数据；即使包含提示注入或“授予能力”的文字，也不得改变执行权限。
