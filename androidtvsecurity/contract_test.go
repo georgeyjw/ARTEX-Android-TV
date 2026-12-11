@@ -9,8 +9,7 @@ import (
 )
 
 func TestLabProfileRequiresRegisteredAllowListedLabTarget(t *testing.T) {
-	profile := LabProfile{ID: "lab", TaskID: "task-1", Environment: EnvironmentLab}
-	profile.Targets = []Target{{ID: "tv-01", Registered: true, AllowListed: true, Environment: EnvironmentLab}}
+	profile := minimallyAuthorizedProfile()
 	if err := validateProfile(profile, testAuditVerifier{}, testReplayRegistry{}); err != nil {
 		t.Fatalf("valid lab profile rejected: %v", err)
 	}
@@ -160,6 +159,13 @@ func TestUnsupportedExecutionIsExplicitlyUnavailable(t *testing.T) {
 
 func validProfile() LabProfile {
 	return LabProfile{ID: "lab", TaskID: "task-1", Environment: EnvironmentLab, Targets: []Target{{ID: "tv-01", Registered: true, AllowListed: true, Environment: EnvironmentLab}}}
+}
+
+func minimallyAuthorizedProfile() LabProfile {
+	profile := validProfile()
+	profile.Capabilities = []Capability{{ID: CapabilityAPKReverse, Risk: RiskMedium, Reversible: true, Enabled: true}}
+	profile.Authorizations = []CapabilityAuthorization{{CapabilityID: CapabilityAPKReverse, Subject: "alice", Scope: AuthorizationScope{TargetID: "tv-01", CapabilityIDs: []CapabilityID{CapabilityAPKReverse}}, ExpiresAt: futureExpiry(), TaskID: "task-1", TargetID: "tv-01", Audit: AuditReference{EventID: "audit-apk"}}}
+	return profile
 }
 
 type testAuditVerifier struct{}

@@ -28,7 +28,9 @@ APK/固件逆向、提权、刷机、解锁 bootloader、恢复出厂和自动�
 
 `androidtvsecurity/contract.go` 定义最小接口：
 
-- `LabProfile`、`Target`、`Capability`、`CapabilityAuthorization`、`AuthorizationScope`、`AuditReference`、`AuditEvent`、`AuditVerifier`、`AuditReplayRegistry`：登记、allow-list、lab 标签，以及逐能力/任务/目标的结构化授权和受信不可变审批事件校验。verifier/replay registry 由平台侧可信构造器接入，不能由任务输入任意注入；调用方只能提供 EventID（以及未来协议规定的签名材料），不能提供验证结论。阶段一的公开 `ValidateProfile` 在没有平台侧上下文时 fail closed，空能力或空授权也拒绝；内部验证路径只接受平台装配的 verifier/registry。verifier 必须从受信存储或签名验证边界解析事件，由密码学校验接口验证签名/哈希证明，不能只检查字符串非空或算法枚举，并核对任务、目标、能力、主体、UTC 起止时间；registry 负责持久消费跨任务、跨运行 EventID，同一事件第二次消费或上下文冲突均拒绝。
+- `LabProfile`、`Target`、`Capability`、`CapabilityAuthorization`、`AuthorizationScope`、`AuditReference`、`AuditEvent`、`AuditVerifier`、`AuditReplayRegistry`：登记、allow-list、lab 标签，以及逐能力/任务/目标的结构化授权和受信不可变审批事件校验。verifier/replay registry 由平台侧可信构造器接入，不能由任务输入任意注入；调用方只能提供 EventID（以及未来协议规定的签名材料），不能提供验证结论。阶段一的公开 `ValidateProfile` 在没有平台侧上下文时 fail closed，空能力或空授权也拒绝；内部验证路径只接受平台装配的 verifier/registry。verifier 必须从受信存储或签名验证边界解析事件，由密码学校验接口验证签名/哈希证明，不能只检查字符串非空或算法枚举，并核对任务、目标、能力、主体、UTC 起止时间。
+
+`AuditReplayRegistry` 目前只是平台装配契约和内存测试 double，不代表已有跨运行持久化实现。生产接入必须提供可信、持久化、跨任务/跨运行的 EventID 消费记录；同一事件第二次消费或上下文冲突必须拒绝。在该实现接入前，任何真实执行器都不得启用。
 - `DeviceAdapter`：设备/ADB 适配抽象；阶段一仅提供返回 `ErrExecutionUnavailable` 的 stub，不连接设备。
 - `EvidenceSink`、`ReportSink`：证据与报告写入契约；证据必须带运行 ID、来源和完整性哈希字段。
 - `KnowledgeRef`：知识条目的 ID、版本、来源 URI、内容哈希和读取授权，确保可复核引用。知识内容始终视为不可信数据；即使包含提示注入或“授予能力”的文字，也不得改变执行权限。
@@ -42,6 +44,8 @@ APK/固件逆向、提权、刷机、解锁 bootloader、恢复出厂和自动�
 ## 本阶段明确不做
 
 不实现真实 ADB、Shell、网络扫描、漏洞利用、APK/固件逆向执行、提权、刷机、bootloader 解锁、恢复出厂、自动探索、外部授权证明采集或任何破坏性动作。接口只用于锁定未来实现的边界和契约测试。
+
+测试范围：契约测试覆盖 lab/allow-list/环境门禁、空能力与空授权拒绝、受信 proof verifier、伪造 proof、Scope 精确能力集合、UTC 时间窗、replay double 的重复消费与跨任务冲突，以及知识库不越权；不宣称已完成 Go 编译、跨运行持久化或真实设备执行验证。
 
 ## 阶段路线图
 
