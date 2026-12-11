@@ -59,10 +59,17 @@ type AuthorizationScope struct {
 	CapabilityIDs []CapabilityID
 }
 type AuditReference struct {
+	EventID string
+}
+type AuditEvent struct {
 	EventID, TaskID, TargetID, Subject string
 	CapabilityID CapabilityID
-	ExpiresAt time.Time
+	StartsAt, ExpiresAt time.Time
 	Immutable bool
+	IntegrityProof string
+}
+type AuditVerifier interface {
+	Verify(AuditReference) (AuditEvent, error)
 }
 type CapabilityAuthorization struct {
 	CapabilityID CapabilityID
@@ -91,6 +98,10 @@ type LabProfile struct {
 var ErrExecutionUnavailable = errors.New("execution unavailable in phase one")
 
 func ValidateProfile(p LabProfile) error {
+	return ValidateProfileWithAudit(p, nil)
+}
+
+func ValidateProfileWithAudit(p LabProfile, verifier AuditVerifier) error {
 	if p.ID == "" || p.TaskID == "" || p.Environment != EnvironmentLab || len(p.Targets) == 0 {
 		return errors.New("lab profile requires task, lab environment, and targets")
 	}
@@ -123,8 +134,12 @@ func ValidateProfile(p LabProfile) error {
 		if auth.Scope.TargetID != auth.TargetID || !scopeCoversCapability(auth.Scope, auth.CapabilityID) {
 			return errors.New("authorization scope does not cover capability and target")
 		}
-		if auth.Audit.EventID == "" || auth.Audit.TaskID != p.TaskID || auth.Audit.TargetID != auth.TargetID || auth.Audit.CapabilityID != auth.CapabilityID || auth.Audit.Subject != auth.Subject || auth.Audit.ExpiresAt.IsZero() || !auth.Audit.ExpiresAt.Equal(auth.ExpiresAt) || !auth.Audit.ExpiresAt.After(time.Now()) || !auth.Audit.Immutable {
-			return errors.New("audit reference is missing, forged, expired, or mutable")
+		if verifier == nil || auth.Audit.EventID == "" {
+			return errors.New("trusted audit verifier is required")
+		}
+		event, err := verifier.Verify(auth.Audit)
+		if err != nil || event.EventID != auth.Audit.EventID || event.TaskID != p.TaskID || event.TargetID != auth.TargetID || event.CapabilityID != auth.CapabilityID || event.Subject != auth.Subject || event.StartsAt.IsZero() || event.ExpiresAt.IsZero() || !event.ExpiresAt.Equal(auth.ExpiresAt) || !event.ExpiresAt.After(time.Now()) || !event.StartsAt.Before(event.ExpiresAt) || !event.Immutable || event.IntegrityProof == "" {
+			return errors.New("trusted audit event missing, forged, expired, inconsistent, or invalid")
 		}
 		if _, duplicate := auditIDs[auth.Audit.EventID]; duplicate {
 			return errors.New("duplicate audit event reference")
