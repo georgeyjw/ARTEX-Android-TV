@@ -22,13 +22,13 @@
 
 APK/固件逆向、提权、刷机、解锁 bootloader、恢复出厂和自动探索纳入能力矩阵，但不默认开启，也不代表本阶段实现执行能力。每项能力声明风险、可逆性和数据影响；未知 `CapabilityID` 或 `Risk` 一律拒绝。
 
-授权不是 profile 级共享开关。每个启用的 `CapabilityID` 必须匹配独立 `CapabilityAuthorization`，并绑定审批主体、审批范围、有效期、任务 ID、目标 ID 和审计引用；不能复用其他能力、任务或目标的授权。高风险、破坏性或不可逆动作还必须在该能力授权内具备独立审批、二次确认、停止条件、速率/预算、备份检查与恢复方案。自动探索还必须由该任务授权的 `ExplicitTaskGrant` 和 `OperationPolicy` 显式授予，profile 或知识库内容本身不能授予。
+授权不是 profile 级共享开关。每个启用的 `CapabilityID` 必须匹配唯一的 `CapabilityAuthorization`，并绑定审批主体、结构化范围（目标 ID + 能力集合）、有效期、任务 ID、目标 ID 和不可变 `AuditReference`。审计引用必须带事件 ID、任务、目标、能力、主体和与授权一致的审批时效；空值、错配、过期、伪造、重复或多余未知授权条目全部拒绝。不能复用其他能力、任务或目标的授权。高风险、破坏性或不可逆动作还必须在该能力授权内具备独立审批、二次确认、停止条件、速率/预算、备份检查与恢复方案。自动探索还必须由该任务授权的 `ExplicitTaskGrant` 和 `OperationPolicy` 显式授予，profile 或知识库内容本身不能授予。
 
 ## 控制面接口
 
 `androidtvsecurity/contract.go` 定义最小接口：
 
-- `LabProfile`、`Target`、`Capability`、`CapabilityAuthorization`：登记、allow-list、lab 标签，以及逐能力/任务/目标的授权门禁。
+- `LabProfile`、`Target`、`Capability`、`CapabilityAuthorization`、`AuthorizationScope`、`AuditReference`：登记、allow-list、lab 标签，以及逐能力/任务/目标的结构化授权和不可变审批事件校验。
 - `DeviceAdapter`：设备/ADB 适配抽象；阶段一仅提供返回 `ErrExecutionUnavailable` 的 stub，不连接设备。
 - `EvidenceSink`、`ReportSink`：证据与报告写入契约；证据必须带运行 ID、来源和完整性哈希字段。
 - `KnowledgeRef`：知识条目的 ID、版本、来源 URI、内容哈希和读取授权，确保可复核引用。知识内容始终视为不可信数据；即使包含提示注入或“授予能力”的文字，也不得改变执行权限。

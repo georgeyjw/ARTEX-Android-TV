@@ -54,10 +54,23 @@ type Capability struct {
 	Risk                Risk
 	Reversible, Enabled bool
 }
+type AuthorizationScope struct {
+	TargetID string
+	CapabilityIDs []CapabilityID
+}
+type AuditReference struct {
+	EventID, TaskID, TargetID, Subject string
+	CapabilityID CapabilityID
+	ExpiresAt time.Time
+	Immutable bool
+}
 type CapabilityAuthorization struct {
-	CapabilityID                                                CapabilityID
-	Subject, Scope, TaskID, TargetID, AuditRef                  string
-	ExpiresAt                                                   time.Time
+	CapabilityID CapabilityID
+	Subject string
+	Scope AuthorizationScope
+	TaskID, TargetID string
+	ExpiresAt time.Time
+	Audit AuditReference
 	DestructiveApproval, SecondConfirmation, BackupCheck bool
 	StopConditions                                               []string
 	RecoveryPlan                                                 string
@@ -91,6 +104,33 @@ func ValidateProfile(p LabProfile) error {
 			return errors.New("knowledge reference is incomplete or unauthorized")
 		}
 	}
+	capabilities := make(map[CapabilityID]Capability, len(p.Capabilities))
+	for _, capability := range p.Capabilities {
+		if _, duplicate := capabilities[capability.ID]; duplicate {
+			return errors.New("duplicate capability")
+		}
+		capabilities[capability.ID] = capability
+	}
+	auditIDs := make(map[string]struct{}, len(p.Authorizations))
+	for _, auth := range p.Authorizations {
+		capability, declared := capabilities[auth.CapabilityID]
+		if !declared || !capability.Enabled || !knownCapability(auth.CapabilityID) {
+			return errors.New("unknown or extra capability authorization")
+		}
+		if auth.Subject == "" || auth.TaskID != p.TaskID || auth.TargetID == "" || !targetInScope(p.Targets, auth.TargetID) {
+			return errors.New("authorization task or target mismatch")
+		}
+		if auth.Scope.TargetID != auth.TargetID || !scopeCoversCapability(auth.Scope, auth.CapabilityID) {
+			return errors.New("authorization scope does not cover capability and target")
+		}
+		if auth.Audit.EventID == "" || auth.Audit.TaskID != p.TaskID || auth.Audit.TargetID != auth.TargetID || auth.Audit.CapabilityID != auth.CapabilityID || auth.Audit.Subject != auth.Subject || auth.Audit.ExpiresAt.IsZero() || !auth.Audit.ExpiresAt.Equal(auth.ExpiresAt) || !auth.Audit.ExpiresAt.After(time.Now()) || !auth.Audit.Immutable {
+			return errors.New("audit reference is missing, forged, expired, or mutable")
+		}
+		if _, duplicate := auditIDs[auth.Audit.EventID]; duplicate {
+			return errors.New("duplicate audit event reference")
+		}
+		auditIDs[auth.Audit.EventID] = struct{}{}
+	}
 	for _, capability := range p.Capabilities {
 		if !knownCapability(capability.ID) {
 			return errors.New("unknown capability")
@@ -106,7 +146,7 @@ func ValidateProfile(p LabProfile) error {
 			continue
 		}
 		auth, ok := authorizationFor(p.Authorizations, capability.ID)
-		if !ok || auth.Subject == "" || auth.Scope == "" || auth.TaskID != p.TaskID || auth.TargetID == "" || auth.AuditRef == "" || auth.ExpiresAt.IsZero() || !auth.ExpiresAt.After(time.Now()) {
+		if !ok || auth.ExpiresAt.IsZero() || !auth.ExpiresAt.After(time.Now()) {
 			return errors.New("capability authorization missing, mismatched, or expired")
 		}
 		if !targetInScope(p.Targets, auth.TargetID) {
@@ -161,6 +201,14 @@ func authorizationFor(auths []CapabilityAuthorization, id CapabilityID) (Capabil
 		}
 	}
 	return matched, count == 1
+}
+func scopeCoversCapability(scope AuthorizationScope, id CapabilityID) bool {
+	for _, candidate := range scope.CapabilityIDs {
+		if candidate == id {
+			return true
+		}
+	}
+	return false
 }
 func targetInScope(targets []Target, id string) bool {
 	for _, target := range targets {

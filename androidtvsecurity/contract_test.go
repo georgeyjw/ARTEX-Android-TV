@@ -26,9 +26,10 @@ func TestDestructiveCapabilityNeedsExplicitApprovalAndRecovery(t *testing.T) {
 	if err := ValidateProfile(profile); err == nil {
 		t.Fatal("critical irreversible capability without controls must be rejected")
 	}
+	expires := time.Now().Add(time.Hour)
 	profile.Authorizations = []CapabilityAuthorization{{
-		CapabilityID: CapabilityFlash, Subject: "alice", Scope: "tv-01 firmware lab",
-		ExpiresAt: time.Now().Add(time.Hour), TaskID: "task-1", TargetID: "tv-01", AuditRef: "audit-1",
+		CapabilityID: CapabilityFlash, Subject: "alice", Scope: AuthorizationScope{TargetID: "tv-01", CapabilityIDs: []CapabilityID{CapabilityFlash}},
+		ExpiresAt: expires, TaskID: "task-1", TargetID: "tv-01", Audit: AuditReference{EventID: "audit-1", TaskID: "task-1", TargetID: "tv-01", Subject: "alice", CapabilityID: CapabilityFlash, ExpiresAt: expires, Immutable: true},
 		DestructiveApproval: true, SecondConfirmation: true, BackupCheck: true,
 		StopConditions: []string{"temperature threshold"}, RecoveryPlan: "restore snapshot", RateBudget: 1,
 	}}
@@ -40,17 +41,35 @@ func TestDestructiveCapabilityNeedsExplicitApprovalAndRecovery(t *testing.T) {
 func TestCapabilityAuthorizationIsBoundToTaskAndTarget(t *testing.T) {
 	profile := validProfile()
 	profile.Capabilities = []Capability{{ID: CapabilityFlash, Risk: RiskCritical, Reversible: false, Enabled: true}}
-	profile.Authorizations = []CapabilityAuthorization{{CapabilityID: CapabilityFlash, Subject: "alice", Scope: "tv-01", ExpiresAt: time.Now().Add(time.Hour), TaskID: "task-1", TargetID: "other-tv", AuditRef: "audit-1", DestructiveApproval: true, SecondConfirmation: true, BackupCheck: true, StopConditions: []string{"stop"}, RecoveryPlan: "restore", RateBudget: 1}}
+	profile.Authorizations = []CapabilityAuthorization{{CapabilityID: CapabilityFlash, Subject: "alice", Scope: AuthorizationScope{TargetID: "other-tv", CapabilityIDs: []CapabilityID{CapabilityFlash}}, ExpiresAt: time.Now().Add(time.Hour), TaskID: "task-1", TargetID: "other-tv", Audit: AuditReference{EventID: "audit-1", TaskID: "task-1", TargetID: "other-tv", Subject: "alice", CapabilityID: CapabilityFlash, ExpiresAt: time.Now().Add(time.Hour), Immutable: true}, DestructiveApproval: true, SecondConfirmation: true, BackupCheck: true, StopConditions: []string{"stop"}, RecoveryPlan: "restore", RateBudget: 1}}
 	if err := ValidateProfile(profile); err == nil { t.Fatal("authorization for another target must be rejected") }
 	profile.Authorizations[0].TargetID = "tv-01"
+	profile.Authorizations[0].Scope.TargetID = "tv-01"
+	profile.Authorizations[0].Audit.TargetID = "tv-01"
 	profile.Authorizations[0].TaskID = "other-task"
 	if err := ValidateProfile(profile); err == nil { t.Fatal("authorization for another task must be rejected") }
 	profile.Authorizations[0].TaskID = "task-1"
 	profile.Authorizations[0].ExpiresAt = time.Now().Add(-time.Minute)
 	if err := ValidateProfile(profile); err == nil { t.Fatal("expired authorization must be rejected") }
 	profile.Authorizations[0].ExpiresAt = time.Now().Add(time.Hour)
-	profile.Authorizations[0].AuditRef = ""
+	profile.Authorizations[0].Audit.EventID = ""
 	if err := ValidateProfile(profile); err == nil { t.Fatal("authorization without audit reference must be rejected") }
+}
+
+func TestScopeAuditAndExtraAuthorizationFailClosed(t *testing.T) {
+	profile := validProfile()
+	profile.Capabilities = []Capability{{ID: CapabilityAPKReverse, Risk: RiskMedium, Reversible: true, Enabled: true}}
+	expires := time.Now().Add(time.Hour)
+	base := CapabilityAuthorization{CapabilityID: CapabilityAPKReverse, Subject: "alice", Scope: AuthorizationScope{TargetID: "tv-01", CapabilityIDs: []CapabilityID{CapabilityAPKReverse}}, ExpiresAt: expires, TaskID: "task-1", TargetID: "tv-01", Audit: AuditReference{EventID: "audit-1", TaskID: "task-1", TargetID: "tv-01", Subject: "alice", CapabilityID: CapabilityAPKReverse, ExpiresAt: expires, Immutable: true}}
+	profile.Authorizations = []CapabilityAuthorization{base}
+	profile.Authorizations[0].Scope.CapabilityIDs = []CapabilityID{CapabilityFirmware}
+	if err := ValidateProfile(profile); err == nil { t.Fatal("scope without capability coverage must be rejected") }
+	profile.Authorizations[0] = base
+	profile.Authorizations[0].Audit.CapabilityID = CapabilityFirmware
+	if err := ValidateProfile(profile); err == nil { t.Fatal("audit capability mismatch must be rejected") }
+	profile.Authorizations[0] = base
+	profile.Authorizations = append(profile.Authorizations, CapabilityAuthorization{CapabilityID: CapabilityFirmware, Subject: "mallory"})
+	if err := ValidateProfile(profile); err == nil { t.Fatal("extra authorization must be rejected") }
 }
 
 func TestProfileRejectsUnsafeTargetsAndUnknownEnums(t *testing.T) {
@@ -73,7 +92,8 @@ func TestLabProfileRejectsMissingRegistrationOrAllowList(t *testing.T) {
 
 func TestAutonomousExplorationNeedsExplicitTaskGrant(t *testing.T) {
 	profile := validProfile(); profile.Capabilities = []Capability{{ID: CapabilityAutonomousExplore, Risk: RiskHigh, Reversible: true, Enabled: true}}
-	profile.Authorizations = []CapabilityAuthorization{{CapabilityID: CapabilityAutonomousExplore, Subject: "alice", Scope: "tv-01", ExpiresAt: time.Now().Add(time.Hour), TaskID: "task-1", TargetID: "tv-01", AuditRef: "audit-1", DestructiveApproval: true, SecondConfirmation: true, BackupCheck: true, StopConditions: []string{"stop"}, RecoveryPlan: "restore", RateBudget: 1}}
+	expires := time.Now().Add(time.Hour)
+	profile.Authorizations = []CapabilityAuthorization{{CapabilityID: CapabilityAutonomousExplore, Subject: "alice", Scope: AuthorizationScope{TargetID: "tv-01", CapabilityIDs: []CapabilityID{CapabilityAutonomousExplore}}, ExpiresAt: expires, TaskID: "task-1", TargetID: "tv-01", Audit: AuditReference{EventID: "audit-1", TaskID: "task-1", TargetID: "tv-01", Subject: "alice", CapabilityID: CapabilityAutonomousExplore, ExpiresAt: expires, Immutable: true}, DestructiveApproval: true, SecondConfirmation: true, BackupCheck: true, StopConditions: []string{"stop"}, RecoveryPlan: "restore", RateBudget: 1}}
 	if err := ValidateProfile(profile); err == nil { t.Fatal("autonomous exploration without explicit task policy must be rejected") }
 	profile.Authorizations[0].ExplicitTaskGrant = true
 	profile.Authorizations[0].OperationPolicy = "bounded exploration"
