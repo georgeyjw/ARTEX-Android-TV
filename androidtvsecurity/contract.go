@@ -67,9 +67,13 @@ type AuditEvent struct {
 	StartsAt, ExpiresAt time.Time
 	Immutable bool
 	IntegrityProof string
+	ProofAlgorithm string
 }
 type AuditVerifier interface {
 	Verify(AuditReference) (AuditEvent, error)
+}
+type AuditReplayRegistry interface {
+	Consume(eventID string) error
 }
 type CapabilityAuthorization struct {
 	CapabilityID CapabilityID
@@ -98,10 +102,10 @@ type LabProfile struct {
 var ErrExecutionUnavailable = errors.New("execution unavailable in phase one")
 
 func ValidateProfile(p LabProfile) error {
-	return ValidateProfileWithAudit(p, nil)
+	return validateProfile(p, nil, nil)
 }
 
-func ValidateProfileWithAudit(p LabProfile, verifier AuditVerifier) error {
+func validateProfile(p LabProfile, verifier AuditVerifier, replay AuditReplayRegistry) error {
 	if p.ID == "" || p.TaskID == "" || p.Environment != EnvironmentLab || len(p.Targets) == 0 {
 		return errors.New("lab profile requires task, lab environment, and targets")
 	}
@@ -131,20 +135,23 @@ func ValidateProfileWithAudit(p LabProfile, verifier AuditVerifier) error {
 		if auth.Subject == "" || auth.TaskID != p.TaskID || auth.TargetID == "" || !targetInScope(p.Targets, auth.TargetID) {
 			return errors.New("authorization task or target mismatch")
 		}
-		if auth.Scope.TargetID != auth.TargetID || !scopeCoversCapability(auth.Scope, auth.CapabilityID) {
+		if auth.Scope.TargetID != auth.TargetID || !scopeExactlyCoversCapability(auth.Scope, auth.CapabilityID) {
 			return errors.New("authorization scope does not cover capability and target")
 		}
-		if verifier == nil || auth.Audit.EventID == "" {
+		if verifier == nil || replay == nil || auth.Audit.EventID == "" {
 			return errors.New("trusted audit verifier is required")
 		}
 		event, err := verifier.Verify(auth.Audit)
-		if err != nil || event.EventID != auth.Audit.EventID || event.TaskID != p.TaskID || event.TargetID != auth.TargetID || event.CapabilityID != auth.CapabilityID || event.Subject != auth.Subject || event.StartsAt.IsZero() || event.ExpiresAt.IsZero() || !event.ExpiresAt.Equal(auth.ExpiresAt) || !event.ExpiresAt.After(time.Now()) || !event.StartsAt.Before(event.ExpiresAt) || !event.Immutable || event.IntegrityProof == "" {
+		if err != nil || event.EventID != auth.Audit.EventID || event.TaskID != p.TaskID || event.TargetID != auth.TargetID || event.CapabilityID != auth.CapabilityID || event.Subject != auth.Subject || event.StartsAt.IsZero() || event.ExpiresAt.IsZero() || !event.ExpiresAt.Equal(auth.ExpiresAt) || event.StartsAt.After(time.Now().UTC()) || !event.ExpiresAt.After(event.StartsAt) || !event.ExpiresAt.After(time.Now().UTC()) || !event.Immutable || event.IntegrityProof == "" || !knownProofAlgorithm(event.ProofAlgorithm) {
 			return errors.New("trusted audit event missing, forged, expired, inconsistent, or invalid")
 		}
 		if _, duplicate := auditIDs[auth.Audit.EventID]; duplicate {
 			return errors.New("duplicate audit event reference")
 		}
 		auditIDs[auth.Audit.EventID] = struct{}{}
+		if err := replay.Consume(auth.Audit.EventID); err != nil {
+			return errors.New("audit event replay or conflict rejected")
+		}
 	}
 	for _, capability := range p.Capabilities {
 		if !knownCapability(capability.ID) {
@@ -193,6 +200,9 @@ func knownRisk(r Risk) bool {
 	}
 	return false
 }
+func knownProofAlgorithm(algorithm string) bool {
+	return algorithm == "sha256-signature" || algorithm == "sha256-hash"
+}
 func capabilityPolicy(id CapabilityID) (Risk, bool) {
 	switch id {
 	case CapabilityAPKReverse, CapabilityFirmware:
@@ -217,13 +227,11 @@ func authorizationFor(auths []CapabilityAuthorization, id CapabilityID) (Capabil
 	}
 	return matched, count == 1
 }
-func scopeCoversCapability(scope AuthorizationScope, id CapabilityID) bool {
-	for _, candidate := range scope.CapabilityIDs {
-		if candidate == id {
-			return true
-		}
+func scopeExactlyCoversCapability(scope AuthorizationScope, id CapabilityID) bool {
+	if len(scope.CapabilityIDs) != 1 {
+		return false
 	}
-	return false
+	return scope.CapabilityIDs[0] == id
 }
 func targetInScope(targets []Target, id string) bool {
 	for _, target := range targets {

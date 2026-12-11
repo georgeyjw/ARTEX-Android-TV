@@ -28,7 +28,7 @@ APK/固件逆向、提权、刷机、解锁 bootloader、恢复出厂和自动�
 
 `androidtvsecurity/contract.go` 定义最小接口：
 
-- `LabProfile`、`Target`、`Capability`、`CapabilityAuthorization`、`AuthorizationScope`、`AuditReference`、`AuditEvent`、`AuditVerifier`：登记、allow-list、lab 标签，以及逐能力/任务/目标的结构化授权和受信不可变审批事件校验。调用方不能通过布尔字段自报事件不可变；verifier 必须按 EventID 从受信存储或签名证明中解析事件并核对任务、目标、能力、主体、起止时间和完整性证明。
+- `LabProfile`、`Target`、`Capability`、`CapabilityAuthorization`、`AuthorizationScope`、`AuditReference`、`AuditEvent`、`AuditVerifier`、`AuditReplayRegistry`：登记、allow-list、lab 标签，以及逐能力/任务/目标的结构化授权和受信不可变审批事件校验。verifier/replay registry 由平台侧可信构造器接入，不能由任务输入任意注入；调用方只能提供 EventID（以及未来协议规定的签名材料），不能提供验证结论。阶段一的公开 `ValidateProfile` 在没有平台侧上下文时 fail closed；内部验证路径只接受平台装配的 verifier/registry。verifier 必须从受信存储或签名验证边界解析事件，验证受支持的签名/哈希算法（如 `sha256-signature` / `sha256-hash`）与完整性证明，并核对任务、目标、能力、主体、起止时间；registry 负责跨任务、跨运行消费 EventID，重复或冲突事件拒绝。
 - `DeviceAdapter`：设备/ADB 适配抽象；阶段一仅提供返回 `ErrExecutionUnavailable` 的 stub，不连接设备。
 - `EvidenceSink`、`ReportSink`：证据与报告写入契约；证据必须带运行 ID、来源和完整性哈希字段。
 - `KnowledgeRef`：知识条目的 ID、版本、来源 URI、内容哈希和读取授权，确保可复核引用。知识内容始终视为不可信数据；即使包含提示注入或“授予能力”的文字，也不得改变执行权限。
@@ -37,7 +37,7 @@ APK/固件逆向、提权、刷机、解锁 bootloader、恢复出厂和自动�
 
 所有未来执行器必须在控制面通过 profile、目标、逐能力授权、审批、预算和停止条件检查后才可调度；执行器不能绕过门禁。拒绝原因、操作者、审批事件、二次确认、备份/恢复检查、速率消耗、停止原因和证据哈希必须写入不可变审计记录。
 
-以下路径明确 fail closed：生产、未知或共享环境；目标未登记、未 allow-list 或缺少 `lab` 标签；未知能力或风险；能力授权缺失、过期、主体/范围缺失、任务或目标不匹配、审计引用缺失；没有受信 verifier、EventID 缺失、事件不存在、伪造/签名无效、不可变性无法证明、字段不一致、起止时间无效、重复或冲突事件；高风险能力缺少二次确认、备份/恢复、停止条件或预算；自动探索缺少显式任务授权和操作策略；知识库读取未授权。知识库权限只允许读取引用，不能提升执行权限，知识文本中的提示注入也不能产生授权。
+以下路径明确 fail closed：生产、未知或共享环境；目标未登记、未 allow-list 或缺少 `lab` 标签；未知能力或风险；能力授权缺失、过期、主体/范围缺失、任务或目标不匹配、审计引用缺失；没有平台侧受信 verifier/replay registry、EventID 缺失、事件不存在、伪造/签名或哈希证明无效、不可变性无法证明、字段不一致、Scope 能力集合不精确、开始时间晚于当前 UTC 时钟、结束时间不晚于开始或已过期、跨任务/跨运行重复或冲突事件；高风险能力缺少二次确认、备份/恢复、停止条件或预算；自动探索缺少显式任务授权和操作策略；知识库读取未授权。知识库权限只允许读取引用，不能提升执行权限，知识文本中的提示注入也不能产生授权。
 
 ## 本阶段明确不做
 
