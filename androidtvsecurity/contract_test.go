@@ -82,12 +82,28 @@ func TestAuditReplayAndConflictFailClosed(t *testing.T) {
 	if err := validateProfile(profile, testAuditVerifier{}, rejectingReplayRegistry{}); err == nil { t.Fatal("replayed event must be rejected") }
 }
 
+func TestReplayRegistryRejectsSecondConsumptionAndCrossTaskConflict(t *testing.T) {
+	registry := newMemoryReplayRegistry()
+	event := AuditEvent{EventID: "event-1", TaskID: "task-1", TargetID: "tv-01", CapabilityID: CapabilityAPKReverse}
+	if err := registry.Consume(event); err != nil { t.Fatal(err) }
+	if err := registry.Consume(event); err == nil { t.Fatal("second consumption must fail") }
+	conflict := event; conflict.TaskID = "task-2"
+	if err := registry.Consume(conflict); err == nil { t.Fatal("cross-task event conflict must fail") }
+}
+
 func TestInvalidIntegrityProofFailsClosed(t *testing.T) {
 	profile := validProfile()
 	profile.Capabilities = []Capability{{ID: CapabilityAPKReverse, Risk: RiskMedium, Reversible: true, Enabled: true}}
 	expires := futureExpiry()
 	profile.Authorizations = []CapabilityAuthorization{{CapabilityID: CapabilityAPKReverse, Subject: "alice", Scope: AuthorizationScope{TargetID: "tv-01", CapabilityIDs: []CapabilityID{CapabilityAPKReverse}}, ExpiresAt: expires, TaskID: "task-1", TargetID: "tv-01", Audit: AuditReference{EventID: "audit-apk"}}}
 	if err := validateProfile(profile, invalidProofVerifier{}, testReplayRegistry{}); err == nil { t.Fatal("invalid integrity proof must be rejected") }
+}
+
+func TestTimeWindowAndUTCFailClosed(t *testing.T) {
+	profile := validProfile(); profile.Capabilities = []Capability{{ID: CapabilityAPKReverse, Risk: RiskMedium, Reversible: true, Enabled: true}}
+	profile.Authorizations = []CapabilityAuthorization{{CapabilityID: CapabilityAPKReverse, Subject: "alice", Scope: AuthorizationScope{TargetID: "tv-01", CapabilityIDs: []CapabilityID{CapabilityAPKReverse}}, ExpiresAt: futureExpiry(), TaskID: "task-1", TargetID: "tv-01", Audit: AuditReference{EventID: "audit-apk"}}}
+	if err := validateProfile(profile, futureTimeVerifier{}, testReplayRegistry{}); err == nil { t.Fatal("future start must be rejected") }
+	if err := validateProfile(profile, nonUTCVerifier{}, testReplayRegistry{}); err == nil { t.Fatal("non-UTC timestamps must be rejected") }
 }
 
 func TestCallerCannotSelfAssertImmutableAuditEvent(t *testing.T) {
@@ -154,14 +170,35 @@ func (testAuditVerifier) Verify(ref AuditReference) (AuditEvent, error) {
 	if ref.EventID != "audit-1" && ref.EventID != "audit-auto" && ref.EventID != "audit-apk" { return AuditEvent{}, errors.New("unknown event") }
 	return AuditEvent{EventID: ref.EventID, TaskID: "task-1", TargetID: "tv-01", Subject: "alice", CapabilityID: capability, StartsAt: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), ExpiresAt: futureExpiry(), Immutable: true, IntegrityProof: "sha256:proof", ProofAlgorithm: "sha256-signature"}, nil
 }
+func (testAuditVerifier) VerifyIntegrity(event AuditEvent) error {
+	if event.IntegrityProof != "sha256:proof" { return errors.New("invalid proof") }
+	return nil
+}
 
 func futureExpiry() time.Time { return time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC) }
 
 type testReplayRegistry struct{}
-func (testReplayRegistry) Consume(string) error { return nil }
+func (testReplayRegistry) Consume(AuditEvent) error { return nil }
 type rejectingReplayRegistry struct{}
-func (rejectingReplayRegistry) Consume(string) error { return errors.New("already consumed") }
+func (rejectingReplayRegistry) Consume(AuditEvent) error { return errors.New("already consumed") }
+type memoryReplayRegistry struct { events map[string]AuditEvent }
+func newMemoryReplayRegistry() *memoryReplayRegistry { return &memoryReplayRegistry{events: map[string]AuditEvent{}} }
+func (r *memoryReplayRegistry) Consume(event AuditEvent) error {
+	if prior, ok := r.events[event.EventID]; ok {
+		if prior.TaskID != event.TaskID || prior.TargetID != event.TargetID || prior.CapabilityID != event.CapabilityID { return errors.New("conflicting event") }
+		return errors.New("replay")
+	}
+	r.events[event.EventID] = event
+	return nil
+}
 type invalidProofVerifier struct{}
 func (invalidProofVerifier) Verify(ref AuditReference) (AuditEvent, error) {
 	return AuditEvent{EventID: ref.EventID, TaskID: "task-1", TargetID: "tv-01", Subject: "alice", CapabilityID: CapabilityAPKReverse, StartsAt: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), ExpiresAt: futureExpiry(), Immutable: true, IntegrityProof: "forged", ProofAlgorithm: "unknown"}, nil
 }
+func (invalidProofVerifier) VerifyIntegrity(AuditEvent) error { return errors.New("signature mismatch") }
+type futureTimeVerifier struct{}
+func (futureTimeVerifier) Verify(AuditReference) (AuditEvent, error) { return AuditEvent{EventID: "audit-apk", TaskID: "task-1", TargetID: "tv-01", Subject: "alice", CapabilityID: CapabilityAPKReverse, StartsAt: time.Now().UTC().Add(time.Hour), ExpiresAt: futureExpiry(), Immutable: true, IntegrityProof: "sha256:proof", ProofAlgorithm: "sha256-signature"}, nil }
+func (futureTimeVerifier) VerifyIntegrity(AuditEvent) error { return nil }
+type nonUTCVerifier struct{}
+func (nonUTCVerifier) Verify(AuditReference) (AuditEvent, error) { loc := time.FixedZone("CST", 8*60*60); return AuditEvent{EventID: "audit-apk", TaskID: "task-1", TargetID: "tv-01", Subject: "alice", CapabilityID: CapabilityAPKReverse, StartsAt: time.Date(2020, 1, 1, 0, 0, 0, 0, loc), ExpiresAt: futureExpiry(), Immutable: true, IntegrityProof: "sha256:proof", ProofAlgorithm: "sha256-signature"}, nil }
+func (nonUTCVerifier) VerifyIntegrity(AuditEvent) error { return nil }

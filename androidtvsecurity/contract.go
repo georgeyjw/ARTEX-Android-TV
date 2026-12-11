@@ -71,9 +71,10 @@ type AuditEvent struct {
 }
 type AuditVerifier interface {
 	Verify(AuditReference) (AuditEvent, error)
+	VerifyIntegrity(AuditEvent) error
 }
 type AuditReplayRegistry interface {
-	Consume(eventID string) error
+	Consume(AuditEvent) error
 }
 type CapabilityAuthorization struct {
 	CapabilityID CapabilityID
@@ -120,11 +121,16 @@ func validateProfile(p LabProfile, verifier AuditVerifier, replay AuditReplayReg
 		}
 	}
 	capabilities := make(map[CapabilityID]Capability, len(p.Capabilities))
+	enabledCount := 0
 	for _, capability := range p.Capabilities {
 		if _, duplicate := capabilities[capability.ID]; duplicate {
 			return errors.New("duplicate capability")
 		}
 		capabilities[capability.ID] = capability
+		if capability.Enabled { enabledCount++ }
+	}
+	if len(capabilities) == 0 || enabledCount == 0 || len(p.Authorizations) == 0 {
+		return errors.New("profile requires at least one enabled capability and authorization")
 	}
 	auditIDs := make(map[string]struct{}, len(p.Authorizations))
 	for _, auth := range p.Authorizations {
@@ -142,14 +148,14 @@ func validateProfile(p LabProfile, verifier AuditVerifier, replay AuditReplayReg
 			return errors.New("trusted audit verifier is required")
 		}
 		event, err := verifier.Verify(auth.Audit)
-		if err != nil || event.EventID != auth.Audit.EventID || event.TaskID != p.TaskID || event.TargetID != auth.TargetID || event.CapabilityID != auth.CapabilityID || event.Subject != auth.Subject || event.StartsAt.IsZero() || event.ExpiresAt.IsZero() || !event.ExpiresAt.Equal(auth.ExpiresAt) || event.StartsAt.After(time.Now().UTC()) || !event.ExpiresAt.After(event.StartsAt) || !event.ExpiresAt.After(time.Now().UTC()) || !event.Immutable || event.IntegrityProof == "" || !knownProofAlgorithm(event.ProofAlgorithm) {
+		if err != nil || event.EventID != auth.Audit.EventID || event.TaskID != p.TaskID || event.TargetID != auth.TargetID || event.CapabilityID != auth.CapabilityID || event.Subject != auth.Subject || event.StartsAt.IsZero() || event.ExpiresAt.IsZero() || event.StartsAt.Location() != time.UTC || event.ExpiresAt.Location() != time.UTC || auth.ExpiresAt.Location() != time.UTC || !event.ExpiresAt.Equal(auth.ExpiresAt) || event.StartsAt.After(time.Now().UTC()) || !event.ExpiresAt.After(event.StartsAt) || !event.ExpiresAt.After(time.Now().UTC()) || !event.Immutable || !knownProofAlgorithm(event.ProofAlgorithm) || verifier.VerifyIntegrity(event) != nil {
 			return errors.New("trusted audit event missing, forged, expired, inconsistent, or invalid")
 		}
 		if _, duplicate := auditIDs[auth.Audit.EventID]; duplicate {
 			return errors.New("duplicate audit event reference")
 		}
 		auditIDs[auth.Audit.EventID] = struct{}{}
-		if err := replay.Consume(auth.Audit.EventID); err != nil {
+		if err := replay.Consume(event); err != nil {
 			return errors.New("audit event replay or conflict rejected")
 		}
 	}
